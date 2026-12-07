@@ -82,6 +82,58 @@ Counting is **off by default** (`ANALYTICS` in `remote/wrangler.jsonc`). It reco
 
 Not using Cloudflare? Delete the `analytics_engine_datasets` line from `wrangler.jsonc`. The server then runs without it and counting is off, whatever `ANALYTICS` says. The local `.mcpb` and stdio builds never count anything. To send counts somewhere else, supply your own sink to `createAnalytics` in [`remote/src/analytics.mjs`](../remote/src/analytics.mjs).
 
+## User list (optional)
+
+Usage counts cannot tell you how many *people* use the service, because each reconnect creates a new connection. The user list fixes that and adds per-person usage. It is **off by default** (`COLLECT_EMAIL` in `remote/wrangler.jsonc`). When it is on, the connect page asks for an email address and keeps one row per address in a Cloudflare D1 database, with:
+
+- the address (lower-cased) and the marketing choice (below)
+- when it was first and last seen, and how many times it connected. Every connect after the first is a re-login.
+- how many tool calls it made (errors included), and on how many distinct days (`active_days`)
+
+Times are milliseconds since the Unix epoch. Nothing else about a person is stored, and the server never sends mail. The MCP handshake and tool listing do not count as calls; only `tools/call` does.
+
+**Marketing choice.** The connect page has an unticked box: "Send me occasional product news and SEO tips by email". Only a ticked box sets `marketing_opt_in` to 1, and records `marketing_opt_in_at`. The default is 0. An unticked box never clears an earlier choice. Withdrawing consent needs its own unsubscribe path, which this server does not have yet. Build one before you send any marketing email.
+
+**Limits of the data.** People who connected before the switch are not on the list, and their calls are not counted per person. Gemini and other agents that skip the connect page (BYOK headers) and the no-login tools are not on it either. A re-login is a visit to the connect page. Claude keeps a connection's refresh token for 90 days without use, so re-logins mostly show new installs and long gaps, not every session.
+
+**You are responsible for telling people.** Before you switch it on, publish a privacy notice that covers the address, the usage counted per person, the marketing choice, why you keep them, how long, and how to ask for deletion. Marketing email needs its own lawful basis and an unsubscribe link. Under stricter regimes such as GDPR, consent must be an affirmative act, so a pre-ticked box does not count. The wording on the connect page is in `formPage` in [`remote/src/setup.mjs`](../remote/src/setup.mjs); change it to match your notice.
+
+To switch it on:
+
+1. Create the database: `npx wrangler d1 create seo-advisor-users`.
+2. In your `remote/wrangler.jsonc`, add the binding from the commented line in `wrangler.jsonc.example`, with the `database_id` you were given.
+3. Create the table: `npx wrangler d1 migrations apply seo-advisor-users --remote`.
+4. Set `"COLLECT_EMAIL": "on"` in the `vars` of your `wrangler.jsonc`.
+5. Redeploy with `npx wrangler deploy`.
+
+If `COLLECT_EMAIL` is on but the database binding is missing, collection stays off and the connect page works as before.
+
+Reading it:
+
+```bash
+npx wrangler d1 execute seo-advisor-users --remote --command "SELECT COUNT(*) AS users, SUM(marketing_opt_in) AS marketing_opt_ins FROM users"
+npx wrangler d1 execute seo-advisor-users --remote --command "SELECT COUNT(*) AS active_30d FROM users WHERE last_seen > (unixepoch('now', '-30 days') * 1000)"
+npx wrangler d1 execute seo-advisor-users --remote --command "SELECT email, tool_calls, active_days, connections - 1 AS relogins, (last_seen - first_seen) / 86400000.0 AS days_from_first_to_last_seen, tool_calls * 1.0 / NULLIF(active_days, 0) AS calls_per_active_day FROM users ORDER BY tool_calls DESC LIMIT 50"
+```
+
+## Privacy policy
+
+The hosted service serves a privacy policy at `/privacy` and links it from the connect page and the home page. The text is built in [`remote/src/privacy.mjs`](../remote/src/privacy.mjs). It describes only what your deployment does: the user list and usage count sections appear only when those are actually switched on.
+
+1. Set `OPERATOR_NAME` and `OPERATOR_CONTACT` in the `vars` of `remote/wrangler.jsonc`. Until you do, the page says they are not set.
+2. Have the text reviewed for your jurisdiction before you publish it. It is a starting point, not legal advice. It makes commitments you must keep: deletion on request, marketing email only with consent, and no sale of data.
+3. Deploy.
+
+**Handling a request.** Find a person's record, delete it, or withdraw their marketing consent with these commands:
+
+```bash
+npx wrangler d1 execute seo-advisor-users --remote --command "SELECT * FROM users WHERE email = 'person@example.com'"
+npx wrangler d1 execute seo-advisor-users --remote --command "DELETE FROM users WHERE email = 'person@example.com'"
+npx wrangler d1 execute seo-advisor-users --remote --command "UPDATE users SET marketing_opt_in = 0 WHERE email = 'person@example.com'"
+```
+
+Connection keys are not in D1. They sit in the OAuth store (KV), keyed by connection, and expire 90 days after last use. The service cannot delete them early on request yet, so the policy only promises the 90-day expiry for keys.
+
 ## Updating
 
 ```bash
