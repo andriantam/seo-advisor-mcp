@@ -72,19 +72,19 @@ export const mcpHandler = {
     await server.connect(transport);
     const started = Date.now();
     const response = await transport.handleRequest(request);
-    if (toolCall) await countToolCall(env, ctx, toolCall, response, Date.now() - started);
+    if (toolCall) await countToolCall(env, ctx, toolCall, response, Date.now() - started, request.cf?.country);
     return response;
   },
 };
 
 /** Count one tool call. Never throws: counting must not change the answer a user gets. */
-async function countToolCall(env, ctx, tool, response, durationMs) {
+async function countToolCall(env, ctx, tool, response, durationMs, country) {
   try {
     const failed = await response.clone().json().then((j) => Boolean(j?.result?.isError || j?.error)).catch(() => false);
     // Public (no-login) callers are identified only by IP for rate limits. Never count them by IP.
     const userId = ctx.props?.userId;
     const connectionId = userId && !userId.startsWith("public:") ? userId : undefined;
-    await analyticsFor(env).track({ event: "tool_call", tool, outcome: failed ? "error" : "ok", durationMs, connectionId });
+    await analyticsFor(env).track({ event: "tool_call", tool, outcome: failed ? "error" : "ok", durationMs, connectionId, country });
   } catch (err) {
     console.warn("usage count failed", err?.name || "error");
   }
