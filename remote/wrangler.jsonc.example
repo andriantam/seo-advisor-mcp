@@ -13,8 +13,13 @@
   // Usage counts (see docs/self-hosting.md). ANALYTICS=off records nothing. Set it to "on" and add the secret
   // ANALYTICS_SECRET (wrangler secret put ANALYTICS_SECRET) to count. Remove the binding below if you
   // do not use Cloudflare Analytics Engine: the server then works without it.
-  "vars": { "ANALYTICS": "off" },
+  // Who runs the service, shown on /privacy with the privacy requests contact. Set your own before you publish.
+  "vars": { "ANALYTICS": "off", "COLLECT_EMAIL": "off", "OPERATOR_NAME": "Your name or company", "OPERATOR_CONTACT": "privacy@example.com" },
   "analytics_engine_datasets": [{ "binding": "ANALYTICS_ENGINE", "dataset": "seo-advisor-analytics" }],
+  // Optional user list: one row per email address (see docs/self-hosting.md). With COLLECT_EMAIL "off" nothing is stored.
+  // Turning it on needs this D1 database as well. Create it with: npx wrangler d1 create seo-advisor-users
+  // then uncomment the line below and paste the database_id.
+  // "d1_databases": [{ "binding": "USERS_DB", "database_name": "seo-advisor-users", "database_id": "REPLACE_WITH_D1_DATABASE_ID", "migrations_dir": "migrations" }],
   "ratelimits": [
     { "name": "TOOL_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
     { "name": "HEAVY_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },

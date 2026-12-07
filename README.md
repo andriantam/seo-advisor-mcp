@@ -176,7 +176,7 @@ npm run e2e       # end-to-end check against a running Worker
 - Keep the service-account key out of git. Give the service account the lowest role: Restricted in Search Console, Viewer in GA4.
 - `seo_audit_page` and `seo_audit_site` fetch whatever URL you give them. `src/safe-fetch.mjs` blocks localhost, internal names and private, loopback and link-local addresses, and it re-checks every redirect. It cannot see a public hostname that resolves to a private address, so point the audits at sites you own or may reasonably read.
 - Tool results, including your queries and traffic numbers, go to the AI client as part of the conversation.
-- The hosted server does not log tool inputs or outputs. Usage counts are off by default. Never turn on request logging for the Worker, because Bing's API puts the key in the request URL.
+- The hosted server does not log tool inputs or outputs. Usage counts and the optional email list (with per-person usage and a marketing choice) are off by default. Never turn on request logging for the Worker, because Bing's API puts the key in the request URL.
 
 ## Limits and gaps
 

@@ -11,6 +11,7 @@ import { registerContentTools } from "../../src/tools/content.mjs";
 import { registerCloudflareTools } from "../../src/tools/cloudflare.mjs";
 import { registerPrompts, instructions } from "../../src/prompts.mjs";
 import { analyticsFor } from "./analytics.mjs";
+import { collectEmailEnabled, recordActivity } from "./users.mjs";
 
 export const VERSION = "0.2.0";
 const MAX_BODY_BYTES = 256 * 1024;
@@ -86,5 +87,13 @@ async function countToolCall(env, ctx, tool, response, durationMs) {
     await analyticsFor(env).track({ event: "tool_call", tool, outcome: failed ? "error" : "ok", durationMs, connectionId });
   } catch (err) {
     console.warn("usage count failed", err?.name || "error");
+  }
+  // Per-person usage, only for a connection made with an address on the user list (props.email, set at connect time).
+  // Written after the response is sent when the runtime allows it, so it does not slow the answer.
+  const email = ctx.props?.email;
+  if (email && collectEmailEnabled(env)) {
+    const write = recordActivity(env.USERS_DB, email).catch((err) => console.warn("user activity failed", err?.name || "error"));
+    if (typeof ctx.waitUntil === "function") ctx.waitUntil(write);
+    else await write;
   }
 }

@@ -8,50 +8,34 @@ import { bingCall } from "../../src/analysis/bing.mjs";
 import { cfRadar, cfGraphql } from "../../src/cloudflare.mjs";
 import { zoneTrafficRequest } from "../../src/analysis/cloudflare.mjs";
 import { analyticsFor } from "./analytics.mjs";
+import { collectEmailEnabled, normalizeEmail, recordUser } from "./users.mjs";
+import { esc, shell, secHeaders } from "./page.mjs";
 
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 // Source repository, linked from the connect page.
 export const REPO_URL = "https://github.com/andriantam/seo-advisor-mcp";
 const DOCS = `${REPO_URL}/blob/main/docs/remote-setup.md`;
 
-const STYLE = `
-:root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--mut:#666;--line:#d9d9d9;--acc:#1a56db;--card:#f7f7f8;--ok:#0a7a3d;--bad:#b42318}
-@media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--mut:#a0a0a0;--line:#333;--acc:#6ea0ff;--card:#202020;--ok:#4cc38a;--bad:#ff8a80}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,sans-serif}
-main{max-width:640px;margin:0 auto;padding:24px 16px 64px}h1{font-size:1.5rem;margin:.2em 0}h2{font-size:1.05rem;margin:1.6em 0 .2em}
-p,li{color:var(--fg)}.mut{color:var(--mut);font-size:.92rem}a{color:var(--acc)}
-label{display:block;font-weight:600;margin-top:1.1em}textarea,input[type=password],input[type=text]{width:100%;margin-top:.3em;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:14px ui-monospace,monospace}
-textarea{min-height:110px}.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:1.6em}
-button{font:inherit;padding:11px 18px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
-button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button:disabled{opacity:.6}
-.box{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:12px 14px;margin-top:1em}
-.ok{color:var(--ok)}.bad{color:var(--bad)}#res div{margin:.3em 0}code{font-size:.9em}`;
-
-function shell(title, body) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
-}
-
-function secHeaders(extra, nonce) {
-  const h = new Headers(extra);
-  h.set("content-type", "text/html; charset=utf-8");
-  h.set("cache-control", "no-store");
-  h.set("referrer-policy", "no-referrer");
-  h.set("x-content-type-options", "nosniff");
-  h.set("content-security-policy", `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'`);
-  return h;
-}
-
-function formPage(details, handle, nonce) {
+function formPage(details, handle, nonce, { collectEmail = false } = {}) {
   const client = esc(details.clientName || "an app");
   const body = `
 <h1>Connect SEO Advisor</h1>
 <p><strong>${client}</strong> is asking to connect to your SEO Advisor.${details.clientDomain ? ` Published by <strong>${esc(details.clientDomain)}</strong>.` : ""} After you continue you'll be sent back to <strong>${esc(details.redirectHost)}</strong>.</p>
 ${details.redirectIsLoopback ? '<p class="bad"><strong>This sends access to an app on your own computer.</strong> Continue only if you just started connecting from it.</p>' : ""}
-<p class="mut">Everything below is optional. Site scans, PageSpeed (with or without a key) and trends work with nothing filled in. Add only the sources you use. Your keys are stored encrypted and are only used to read data for your own requests. <a href="${DOCS}" target="_blank" rel="noopener">How to get each key</a></p>
+<p class="mut">The keys are all optional. Site scans, PageSpeed (with or without a key) and trends work with nothing filled in. Add only the sources you use. Your keys are stored encrypted and are only used to read data for your own requests. <a href="${DOCS}" target="_blank" rel="noopener">How to get each key</a></p>
+<p class="mut">Read the <a href="/privacy" target="_blank" rel="noopener">privacy policy</a> before you connect. It says what is stored, why, who helps run the service, and how to ask for your data or its deletion.</p>
 
 <form method="post" id="f" autocomplete="off">
 <input type="hidden" name="handle" value="${esc(handle)}">
-
+${
+  collectEmail
+    ? `
+<h2>Your email</h2>
+<p class="mut">Stored to count people and see how often they use this service. This server sends no email to it.</p>
+<label for="email">Email address</label>
+<input type="email" id="email" name="email" required autocomplete="email" spellcheck="false">
+<label class="check"><input type="checkbox" name="marketing" value="yes"> <span>Send me occasional product news and SEO tips by email. Optional: leave it unticked and you get no marketing email.</span></label>`
+    : ""
+}
 <h2>Google: Search Console and GA4</h2>
 <p class="mut">A Google <em>service-account key</em> (JSON). The site must already be verified in Search Console, and the service account's email added there and in GA4 as a user. Search Console and GA4 do not accept plain API keys.</p>
 <label for="google">Service-account key (paste the whole JSON, or choose the file)</label>
@@ -82,6 +66,7 @@ const $=id=>document.getElementById(id), f=$("f"), res=$("res"), go=$("go");
 $("gfile").addEventListener("change",async e=>{const t=e.target.files[0];if(t)$("google").value=await t.text();});
 function line(ok,msg){const d=document.createElement("div");d.className=ok?"ok":"bad";d.textContent=(ok?"✓ ":"✗ ")+msg;res.appendChild(d)}
 go.addEventListener("click",async()=>{
+  const em=$("email");if(em&&!em.checkValidity()){em.reportValidity();return}
   const body={google:$("google").value.trim(),bing:$("bing").value.trim(),psi:$("psi").value.trim(),cloudflare:$("cf").value.trim(),cloudflareZone:$("cfz").value.trim()};
   res.hidden=false;res.replaceChildren();go.disabled=true;
   if(!body.google&&!body.bing&&!body.psi&&!body.cloudflare){line(true,"No keys entered: connecting with the no-login tools only.");return submit()}
@@ -118,7 +103,8 @@ export async function authorize(request, env) {
       const details = await oauth.describeConsent(req);
       const consent = await oauth.beginConsent(req);
       const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-      return new Response(formPage(details, consent.handle, nonce), { headers: secHeaders(consent.headers, nonce) });
+      const collectEmail = collectEmailEnabled(env);
+      return new Response(formPage(details, consent.handle, nonce, { collectEmail }), { headers: secHeaders(consent.headers, nonce) });
     }
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
 
@@ -150,6 +136,21 @@ export async function authorize(request, env) {
     if (cloudflareZone) props.cloudflareZoneId = cloudflareZone;
     if ((google.length > 20_000) || bing.length > 200 || psi.length > 200 || cloudflare.length > 300 || cloudflareZone.length > 64)
       return errorPage("One of the values is too long to be a valid key.");
+
+    // Optional user list. Checked and saved before consent is approved, so a failure here leaves no connection
+    // behind and the user can simply try again from Claude.
+    if (collectEmailEnabled(env)) {
+      const email = normalizeEmail(form.get("email"));
+      if (!email) return errorPage("Enter a valid email address, then try again.");
+      try {
+        await recordUser(env.USERS_DB, email, { marketingOptIn: form.get("marketing") === "yes" });
+      } catch (err) {
+        console.warn("user record failed", err?.name || "error");
+        return errorPage("Could not save your email just now. Try again in a minute.", 503);
+      }
+      // Kept with this connection (encrypted with its token), so its tool calls can be counted for this person.
+      props.email = email;
+    }
 
     const approved = await oauth.approveConsent(request, handle, { scope: ["mcp"] });
     const { redirectTo } = await oauth.completeAuthorization({
